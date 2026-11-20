@@ -1,32 +1,42 @@
 import numpy as np
-import cv2 
+import cv2
 
-#-- Captura do video pela camera --#
+# Inicializa a câmera
 cap = cv2.VideoCapture(0)
 
-# Verifica se a câmera abriu corretamente
 if not cap.isOpened():
     print("Erro: Não foi possível acessar a webcam.")
     exit()
 
-print("Câmera aberta com sucesso! Pressione a tecla 'q' para sair.")
+print("Câmera aberta! Pressione 'q' para sair e fechar as janelas.")
 
 while True:
-    # Lê um quadro (frame) da câmera
     ret, frame = cap.read()
-    
-    # Se a leitura falhou, interrompe o loop
     if not ret:
         print("Erro ao capturar o frame.")
         break
     
-    # Exibe o frame em uma janela chamada "Webcam Teste"
-    cv2.imshow("Webcam Teste", frame)
+    # --- NOVIDADE DA ETAPA 2 ---
     
-    # Aguarda 1 milissegundo se a tecla 'q' foi pressionada para fechar
+    # 1. Conversão para Escala de Cinza
+    # O OpenCV lê as cores como BGR (Blue, Green, Red). 
+    # cv2.cvtColor transforma os 3 canais de cor em apenas 1 canal de intensidade (preto a branco).
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    
+    # 2. Aplicação de Filtro de Desfoque (Gaussian Blur)
+    # Suaviza a imagem removendo ruídos digitais (aqueles "pontinhos" ou granulações da câmera).
+    # (5, 5) é o tamanho da matriz do filtro (deve ser número ímpar) e 0 é o desvio padrão.
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    
+    # ---------------------------
+    
+    # Exibimos duas janelas lado a lado para você ver a diferença:
+    cv2.imshow("Video Original (Colorido)", frame)
+    cv2.imshow("Video Processado (Cinza + Blur)", blurred)
+    
+    # Fecha se apertar 'q'
     if cv2.waitKey(1) & 0xFF == ord('q'):
         break
 
-# Libera a câmera e fecha todas as janelas abertas
 cap.release()
 cv2.destroyAllWindows()
