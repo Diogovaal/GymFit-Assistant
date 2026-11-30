@@ -3,7 +3,6 @@ import platform
 import time
 import cv2
 
-# Importa winsound apenas se estiver no Windows para emitir bipes sem instalar nada extra
 if platform.system() == "Windows":
     import winsound
 
@@ -13,74 +12,92 @@ if not cap.isOpened():
     print("Erro: Não foi possível acessar a webcam.")
     exit()
 
-face_cascade = cv2.CascadeClassifier(
-    cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+# Classificador clássico de corpo inteiro embutido no OpenCV
+body_cascade = cv2.CascadeClassifier(
+    cv2.data.haarcascades + "haarcascade_fullbody.xml"
 )
 
-if face_cascade.empty():
-    print("Erro: Não foi possível carregar o classificador Haar Cascade.")
+if body_cascade.empty():
+    print("Erro: Não foi possível carregar haarcascade_fullbody.xml.")
     exit()
 
-# --- VARIÁVEIS DE CONTROLE ---
-y_referencia = None
-inicio_ma_postura = None
-tolerancia_px = 35
-tempo_limite_seg = 2.0
-ultimo_alerta_som = 0.0     # Guarda o horário do último bipe
-intervalo_som_seg = 3.0     # Intervalo mínimo entre bipes (evita som contínuo irritante)
-# -----------------------------
+y_topo = None
+y_fundo = None
+estado = "EM_CIMA"
+repeticoes = 0
+desceu_suficiente = False
+aviso_texto = ""
+ultimo_som = 0.0
+cooldown_som = 1.5
 
 
-def tocar_alerta_sonoro():
-    """Emite um aviso sonoro curto sem depender de arquivos externos."""
+def emitir_bip():
+    """Toca um som do sistema de forma não bloqueante no Windows."""
+    global ultimo_som
+    agora = time.time()
+    if agora - ultimo_som < cooldown_som:
+        return
+    ultimo_som = agora
+
     if platform.system() == "Windows":
-        # Frequência 1000 Hz por 250 milissegundos
-        winsound.Beep(1000, 250)
+        winsound.PlaySound(
+            "SystemAsterisk",
+            winsound.SND_ALIAS | winsound.SND_ASYNC,
+        )
     else:
-        # Fallback simples para outros sistemas via terminal
         print("\a", end="", flush=True)
 
 
-def desenhar_painel(frame, status_texto, cor_status, y_ref, y_atual=None):
-    """Desenha uma barra superior escura para facilitar a leitura do status."""
+def desenhar_painel(frame, reps, estado_atual, aviso, y_ini, y_lim):
+    """Exibe contador de repetições, estado e avisos na parte superior."""
     largura = frame.shape[1]
-
-    # Cria uma cópia para fazer uma faixa semitransparente no topo
     overlay = frame.copy()
-    cv2.rectangle(overlay, (0, 0), (largura, 75), (25, 25, 25), -1)
+    cv2.rectangle(overlay, (0, 0), (largura, 85), (20, 20, 20), -1)
     cv2.addWeighted(overlay, 0.75, frame, 0.25, 0, frame)
 
-    # Texto principal de status
     cv2.putText(
         frame,
-        status_texto,
+        f"Repeticoes: {reps} | Estado: {estado_atual}",
         (20, 32),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.7,
-        cor_status,
+        0.75,
+        (0, 255, 0),
         2,
     )
 
-    # Linha secundária com informações técnicas úteis para apresentação
-    if y_ref is not None and y_atual is not None:
-        info = f"Ref Y: {y_ref} | Atual Y: {y_atual} | Limite: {y_ref + tolerancia_px}"
-    elif y_ref is not None:
-        info = f"Ref Y: {y_ref} | Rosto nao detectado no momento"
+    if aviso:
+        cv2.putText(
+            frame,
+            aviso,
+            (20, 62),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            (0, 165, 255),
+            2,
+        )
+    elif y_ini is not None and y_lim is not None:
+        cv2.putText(
+            frame,
+            f"Topo Y: {y_ini} | Alvo Descida Y >= {y_lim} | [c] Calibrar [r] Zerar",
+            (20, 62),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (220, 220, 220),
+            1,
+        )
     else:
-        info = "Teclas: [c] Calibrar postura reta | [r] Resetar | [q] Sair"
-
-    cv2.putText(
-        frame,
-        info,
-        (20, 60),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.5,
-        (220, 220, 220),
-        1,
-    )
+        cv2.putText(
+            frame,
+            "Fique de corpo inteiro na camera e aperte 'c' para calibrar",
+            (20, 62),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.52,
+            (0, 255, 255),
+            1,
+        )
 
 
-print("Controles: 'c' = calibrar | 'r' = resetar | 'q' = sair")
+print("Controles: 'c' = calibrar topo | 'r' = resetar | 'q' = sair")
 
 while True:
     ret, frame = cap.read()
@@ -91,70 +108,59 @@ while True:
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     blurred = cv2.GaussianBlur(gray, (5, 5), 0)
 
-    faces = face_cascade.detectMultiScale(
+    # minSize maior porque um corpo inteiro ocupa mais pixels que um rosto
+    bodies = body_cascade.detectMultiScale(
         blurred,
-        scaleFactor=1.1,
-        minNeighbors=5,
-        minSize=(80, 80),
+        scaleFactor=1.05,
+        minNeighbors=3,
+        minSize=(80, 160),
     )
 
-    status_texto = "Aguardando calibracao (aperte 'c')"
-    cor_status = (0, 255, 255)  # Amarelo
-    centro_y_atual = None
+    aviso_texto = ""
 
-    for (x, y, w, h) in faces:
+    for (x, y, w, h) in bodies:
         centro_x = x + w // 2
         centro_y = y + h // 2
-        centro_y_atual = centro_y
 
         cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 2)
         cv2.circle(frame, (centro_x, centro_y), 5, (0, 0, 255), -1)
 
-        if y_referencia is not None:
-            limite_y = y_referencia + tolerancia_px
+        if y_topo is not None and y_fundo is not None:
+            cv2.line(frame, (0, y_fundo), (frame.shape[1], y_fundo), (255, 255, 0), 2)
 
-            # Linha horizontal amarela/ciano indicando o limite de tolerância
-            cv2.line(frame, (0, limite_y), (frame.shape[1], limite_y), (255, 255, 0), 2)
+            if centro_y >= y_fundo:
+                estado = "EM_BAIXO"
+                desceu_suficiente = True
 
-            if centro_y > limite_y:
-                if inicio_ma_postura is None:
-                    inicio_ma_postura = time.time()
+            elif centro_y <= y_topo + 15 and estado == "EM_BAIXO" and desceu_suficiente:
+                repeticoes += 1
+                estado = "EM_CIMA"
+                desceu_suficiente = False
+                emitir_bip()
 
-                tempo_curvado = time.time() - inicio_ma_postura
+            elif centro_y > y_topo + 25 and estado == "EM_CIMA":
+                aviso_texto = "Desca mais para validar a repeticao"
 
-                if tempo_curvado >= tempo_limite_seg:
-                    status_texto = f"ALERTA: POSTURA CURVADA ({tempo_curvado:.1f}s)"
-                    cor_status = (0, 0, 255)  # Vermelho
-
-                    # Toca o bipe respeitando o intervalo de cooldown
-                    agora = time.time()
-                    if agora - ultimo_alerta_som >= intervalo_som_seg:
-                        ultimo_alerta_som = agora
-                        tocar_alerta_sonoro()
-                else:
-                    status_texto = f"Cuidado com a postura... ({tempo_curvado:.1f}s)"
-                    cor_status = (0, 165, 255)  # Laranja
-            else:
-                inicio_ma_postura = None
-                status_texto = "Postura OK"
-                cor_status = (0, 255, 0)  # Verde
-
-    desenhar_painel(frame, status_texto, cor_status, y_referencia, centro_y_atual)
-    cv2.imshow("Monitor de Postura", frame)
+    desenhar_painel(frame, repeticoes, estado, aviso_texto, y_topo, y_fundo)
+    cv2.imshow("Contador de Exercicios - Corpo Inteiro", frame)
 
     tecla = cv2.waitKey(1) & 0xFF
     if tecla == ord("q"):
         break
-    elif tecla == ord("c") and len(faces) > 0:
-        (rx, ry, rw, rh) = faces[0]
-        y_referencia = ry + rh // 2
-        inicio_ma_postura = None
-        print(f"Postura calibrada! Y de referencia = {y_referencia}")
+    elif tecla == ord("c") and len(bodies) > 0:
+        (bx, by, bw, bh) = bodies[0]
+        y_topo = by + bh // 2
+        y_fundo = y_topo + 60
+        estado = "EM_CIMA"
+        desceu_suficiente = False
+        aviso_texto = ""
+        print(f"Calibrado! Topo Y={y_topo}, Fundo alvo Y={y_fundo}")
     elif tecla == ord("r"):
-        # Permite zerar a calibração durante o teste ou apresentação
-        y_referencia = None
-        inicio_ma_postura = None
-        print("Calibracao resetada.")
+        repeticoes = 0
+        estado = "EM_CIMA"
+        desceu_suficiente = False
+        aviso_texto = ""
+        print("Contador zerado.")
 
 cap.release()
 cv2.destroyAllWindows()
