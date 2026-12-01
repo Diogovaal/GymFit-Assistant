@@ -14,7 +14,7 @@ caminho_modelo = "pose_landmarker_lite.task"
 
 # --- MODO ARQUIVO MP4 (deixe ativo para vídeo e comente estas 3 linhas para usar webcam) ---
 usar_webcam = False
-caminho_video = os.path.join("videosTestes", "testeCerto1.mp4 ")
+caminho_video = os.path.join("videosTestes", "testeComErroreAcerto.mp4 ")
 cap = cv2.VideoCapture(caminho_video)
 
 # --- MODO WEBCAM (descomente estas 4 linhas para usar webcam) ---
