@@ -10,12 +10,11 @@ from mediapipe.tasks.python import vision
 if platform.system() == "Windows":
     import winsound
 
-caminho_video = "agachamento.mp4"
+caminho_video = "agachsid.mp4"
 caminho_modelo = "pose_landmarker_lite.task"
 
 if not os.path.exists(caminho_modelo):
     print(f"Erro: Modelo '{caminho_modelo}' não encontrado na pasta do projeto.")
-    print("Baixe o pose_landmarker_lite.task e coloque ao lado do script.")
     exit()
 
 cap = cv2.VideoCapture(caminho_video)
@@ -41,7 +40,7 @@ landmarker = vision.PoseLandmarker.create_from_options(options)
 
 
 def calcular_angulo_3_pontos(p_a, p_b, p_c):
-    """Calcula o ângulo interno (em graus) no vértice 'p_b' usando vetores com NumPy."""
+    """Calcula o ângulo interno (em graus) no vértice 'p_b' usando NumPy."""
     a = np.array(p_a, dtype=np.float64)
     b = np.array(p_b, dtype=np.float64)
     c = np.array(p_c, dtype=np.float64)
@@ -67,28 +66,36 @@ def ponto_para_pixel(lm, largura, altura):
 estado = "EM_PE"
 repeticoes = 0
 menor_angulo_joelho = 180.0
+iniciou_descida = False
 desceu_suficiente = False
-
-feedback = "Aguardando detecção de pose no vídeo..."
-cor_feedback = (0, 255, 255)
+erro_amplitude_ciclo = False
 
 pausado = False
 ultimo_frame = None
-ultimo_som = 0.0
-cooldown_som = 1.5
+ultimo_som_rep = 0.0
+ultimo_som_erro = 0.0
 frame_idx = 0
 ultimo_timestamp_ms = -1
 
 
-def emitir_bip():
-    """Toca som do sistema sem bloquear a reprodução do vídeo."""
-    global ultimo_som
+def tocar_som_evento(tipo="rep"):
+    """Toca som sem travar o vídeo, respeitando cooldown por tipo de evento."""
+    global ultimo_som_rep, ultimo_som_erro
     agora = time.time()
-    if agora - ultimo_som < cooldown_som:
-        return
-    ultimo_som = agora
+
+    if tipo == "rep":
+        if agora - ultimo_som_rep < 1.2:
+            return
+        ultimo_som_rep = agora
+        alias = "SystemAsterisk"
+    else:
+        if agora - ultimo_som_erro < 2.5:
+            return
+        ultimo_som_erro = agora
+        alias = "SystemHand"
+
     if platform.system() == "Windows":
-        winsound.PlaySound("SystemAsterisk", winsound.SND_ALIAS | winsound.SND_ASYNC)
+        winsound.PlaySound(alias, winsound.SND_ALIAS | winsound.SND_ASYNC)
     else:
         print("\a", end="", flush=True)
 
@@ -116,6 +123,12 @@ while True:
 
     resultado = landmarker.detect_for_video(mp_image, ultimo_timestamp_ms)
 
+    erros_postura = []
+    tronco_errado = False
+    joelho_errado = False
+    feedback_status = "Aguardando deteccao..."
+    cor_status = (0, 255, 255)
+
     if resultado.pose_landmarks and len(resultado.pose_landmarks) > 0:
         lms = resultado.pose_landmarks[0]
 
@@ -139,26 +152,85 @@ while True:
             ombro, anca, joelho, tornozelo = ombro_d, anca_d, joelho_d, tornozelo_d
             lado_usado = "DIR"
 
+        ang_joelho = calcular_angulo_3_pontos(anca, joelho, tornozelo)
+        ang_tronco = calcular_angulo_3_pontos(ombro, anca, joelho)
+
+        # 1) Checa inclinação excessiva do tronco durante o movimento
+        if ang_tronco < 65.0:
+            tronco_errado = True
+            erros_postura.append(f"TRONCO INCLINADO ({ang_tronco:.0f} deg)")
+
+        # 2) Checa fechamento excessivo dos joelhos (valgo) quando ambos estão visíveis
+        if vis_ae > 0.5 and vis_ad > 0.5 and vis_je > 0.5 and vis_jd > 0.5:
+            larg_quadril = abs(anca_e[0] - anca_d[0])
+            larg_joelhos = abs(joelho_e[0] - joelho_d[0])
+            if larg_quadril > 20 and larg_joelhos < larg_quadril * 0.65:
+                joelho_errado = True
+                erros_postura.append("JOELHOS FECHANDO PARA DENTRO")
+
+        # Atualiza menor ângulo do ciclo atual
+        if ang_joelho < 165.0:
+            iniciou_descida = True
+            if ang_joelho < menor_angulo_joelho:
+                menor_angulo_joelho = ang_joelho
+
+        # Máquina de estados + validação de amplitude
+        if ang_joelho <= 105.0:
+            estado = "AGACHADO"
+            desceu_suficiente = True
+            erro_amplitude_ciclo = False
+            feedback_status = f"Profundidade OK | Joelho: {ang_joelho:.0f} deg"
+            cor_status = (0, 255, 0)
+
+        elif ang_joelho >= 160.0:
+            if estado == "AGACHADO" and desceu_suficiente:
+                repeticoes += 1
+                tocar_som_evento("rep")
+                feedback_status = f"Rep #{repeticoes} concluida (Min: {menor_angulo_joelho:.0f} deg)"
+                cor_status = (0, 255, 0)
+            elif iniciou_descida and not desceu_suficiente and menor_angulo_joelho < 150.0:
+                # Subiu sem descer o suficiente (amplitude incompleta)
+                erro_amplitude_ciclo = True
+                erros_postura.append(f"AMPLITUDE CURTA (min {menor_angulo_joelho:.0f} deg)")
+                tocar_som_evento("erro")
+            else:
+                feedback_status = "Posicao inicial OK"
+                cor_status = (0, 255, 0)
+
+            estado = "EM_PE"
+            iniciou_descida = False
+            desceu_suficiente = False
+            menor_angulo_joelho = 180.0
+
+        else:
+            if not erros_postura:
+                feedback_status = f"Em movimento | Joelho: {ang_joelho:.0f} deg"
+                cor_status = (0, 255, 255)
+
+        if erros_postura:
+            feedback_status = " | ".join(erros_postura)
+            cor_status = (0, 0, 255)
+
+        # Cor geral da caixa: vermelha se houver erro de postura, verde se estiver ok
+        cor_box = (0, 0, 255) if erros_postura else (0, 255, 0)
         todos_pts = [ombro_e, anca_e, joelho_e, tornozelo_e, ombro_d, anca_d, joelho_d, tornozelo_d]
         xs = [p[0] for p in todos_pts]
         ys = [p[1] for p in todos_pts]
         x1, y1 = max(0, min(xs) - 25), max(0, min(ys) - 35)
         x2, y2 = min(largura - 1, max(xs) + 25), min(altura - 1, max(ys) + 25)
-        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
+        cv2.rectangle(frame, (x1, y1), (x2, y2), cor_box, 3 if erros_postura else 2)
 
-        cv2.line(frame, ombro, anca, (255, 200, 0), 2)
-        cv2.line(frame, anca, joelho, (0, 255, 255), 3)
-        cv2.line(frame, joelho, tornozelo, (0, 255, 255), 3)
+        # Segmentos: tronco fica vermelho se inclinado demais; perna fica vermelha se joelhos fecharem
+        cor_tronco = (0, 0, 255) if tronco_errado else (255, 200, 0)
+        cor_perna = (0, 0, 255) if joelho_errado else (0, 255, 255)
+
+        cv2.line(frame, ombro, anca, cor_tronco, 4 if tronco_errado else 2)
+        cv2.line(frame, anca, joelho, cor_perna, 4 if joelho_errado else 3)
+        cv2.line(frame, joelho, tornozelo, cor_perna, 4 if joelho_errado else 3)
 
         for idx_p, pt in enumerate([ombro, anca, joelho, tornozelo]):
-            cor_pt = (0, 0, 255) if idx_p == 2 else (0, 255, 0)
+            cor_pt = (0, 0, 255) if (idx_p == 2 or erros_postura) else (0, 255, 0)
             cv2.circle(frame, pt, 6, cor_pt, -1)
-
-        ang_joelho = calcular_angulo_3_pontos(anca, joelho, tornozelo)
-        ang_tronco = calcular_angulo_3_pontos(ombro, anca, joelho)
-
-        if ang_joelho < menor_angulo_joelho:
-            menor_angulo_joelho = ang_joelho
 
         cv2.putText(
             frame,
@@ -166,57 +238,13 @@ while True:
             (joelho[0] + 10, joelho[1]),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.6,
-            (255, 255, 255),
+            (0, 0, 255) if erros_postura else (255, 255, 255),
             2,
         )
 
-        tronco_inclinado_demais = ang_tronco < 65.0
-
-        if ang_joelho <= 105.0:
-            estado = "AGACHADO"
-            desceu_suficiente = True
-            if tronco_inclinado_demais:
-                feedback = f"Tronco inclinado ({ang_tronco:.0f} deg) | Joelho: {ang_joelho:.0f} deg"
-                cor_feedback = (0, 0, 255)
-            else:
-                feedback = f"Profundidade boa! Joelho: {ang_joelho:.0f} deg"
-                cor_feedback = (0, 255, 0)
-
-        elif ang_joelho >= 160.0:
-            if estado == "AGACHADO" and desceu_suficiente:
-                repeticoes += 1
-                emitir_bip()
-                feedback = f"Rep #{repeticoes} validada! (Min joelho: {menor_angulo_joelho:.0f} deg)"
-                cor_feedback = (0, 255, 0)
-            elif estado == "EM_PE" and menor_angulo_joelho < 155.0:
-                feedback = f"Amplitude curta (min: {menor_angulo_joelho:.0f} deg) - desca mais"
-                cor_feedback = (0, 165, 255)
-            else:
-                if not tronco_inclinado_demais:
-                    feedback = "Postura OK - pronto para agachar"
-                    cor_feedback = (0, 255, 0)
-                else:
-                    feedback = f"Atencao ao tronco ({ang_tronco:.0f} deg)"
-                    cor_feedback = (0, 165, 255)
-
-            estado = "EM_PE"
-            desceu_suficiente = False
-            menor_angulo_joelho = 180.0
-
-        else:
-            if tronco_inclinado_demais:
-                feedback = f"Cuidado: nao incline tanto o tronco ({ang_tronco:.0f} deg)"
-                cor_feedback = (0, 0, 255)
-            elif estado == "EM_PE":
-                feedback = f"Descendo... Joelho: {ang_joelho:.0f} deg"
-                cor_feedback = (0, 255, 255)
-
-    else:
-        feedback = "Corpo nao detetado no frame"
-        cor_feedback = (0, 165, 255)
-
+    # Painel superior
     overlay = frame.copy()
-    cv2.rectangle(overlay, (0, 0), (largura, 84), (20, 20, 20), -1)
+    cv2.rectangle(overlay, (0, 0), (largura, 88), (20, 20, 20), -1)
     cv2.addWeighted(overlay, 0.75, frame, 0.25, 0, frame)
 
     pausa_tag = " [PAUSADO]" if pausado else ""
@@ -231,15 +259,28 @@ while True:
     )
     cv2.putText(
         frame,
-        feedback,
-        (20, 62),
+        feedback_status,
+        (20, 64),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.56,
-        cor_feedback,
+        0.58,
+        cor_status,
         2,
     )
 
-    cv2.imshow("gymPosture - PoseLandmarker + Angulo", frame)
+    # Banner inferior de alerta quando a posição está errada
+    if erros_postura:
+        cv2.rectangle(frame, (0, altura - 48), (largura, altura), (0, 0, 180), -1)
+        cv2.putText(
+            frame,
+            f"POSICAO ERRADA: {' / '.join(erros_postura)}",
+            (20, altura - 16),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            (255, 255, 255),
+            2,
+        )
+
+    cv2.imshow("gymPosture - Avaliacao de Postura", frame)
 
     tecla = cv2.waitKey(25) & 0xFF
     if tecla == ord("q"):
@@ -249,26 +290,12 @@ while True:
     elif tecla == ord("r"):
         repeticoes = 0
         estado = "EM_PE"
+        iniciou_descida = False
         desceu_suficiente = False
+        erro_amplitude_ciclo = False
         menor_angulo_joelho = 180.0
         print("Contador zerado.")
 
 cap.release()
 landmarker.close()
 cv2.destroyAllWindows()
-
-
-#--from engine.pose_detection import PoseDetection
-
-#cap = cv.VideoCapture("videos/Agachamento.mp4")
-
-#while True:
- #   ret, frame = cap.read()
-  #  if not ret:
-   #     break
-
-    #cv.imshow("frame", frame)
-    #key = cv.waitKey(1)
-    #if key == 27: 
-     #   break 
-
