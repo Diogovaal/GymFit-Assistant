@@ -37,7 +37,19 @@ Este projeto **não treina uma rede neural própria**; ele utiliza o modelo pré
 
 ## Como Executar
 
-1. Crie e ative um ambiente virtual Python (`.venv`) no Windows:
+1. Crie e ative um ambiente virtual Python (`.venv`) no Windows
    ```powershell
    python -m venv .venv
    .\.venv\Scripts\Activate.ps1
+
+## Instale as bibliotecas necessárias
+pip install opencv-contrib-python mediapipe numpy  
+
+## Execute o programa
+python trackerSquat.py
+
+## Controles na janela de exibição
+p: pausar ou continuar a reprodução do vídeo
+r: zerar o contador de repetições e reiniciar os estados
+q: encerrar a execução e fechar a janela
+
