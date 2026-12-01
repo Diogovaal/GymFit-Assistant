@@ -28,10 +28,9 @@ Este projeto **não treina uma rede neural própria**; ele utiliza o modelo pré
 
 ## Links do Projeto
 
-* **Repositório de código (GitHub / codigos.ufsc):** `[Inserir link do repositório]`
-* **Dataset / Vídeos de teste:** `[Inserir link do dataset / pasta de vídeos]`
-* **Apresentação (Google Slides / Google Presentation):** `[Inserir link da apresentação]`
-* **Vídeo demonstrativo (YouTube):** `[Inserir link do vídeo no YouTube]`
+* **Dataset / Vídeos de teste:** `https://drive.google.com/drive/folders/18qDoGSy1dHnBYVNT4AwcVLW2okZEtPx9?usp=drive_link`
+* **Apresentação (Google Slides / Google Presentation):** `https://docs.google.com/presentation/d/1hcfKYp4R7HGKMOIP2lzJXAfeKzsFw90WDQ_E1qUved0/edit?slide=id.gc6f73a04f_0_25#slide=id.gc6f73a04f_0_25`
+* **Vídeo demonstrativo (YouTube):** `https://youtu.be/9_beRvbfnsE?is=O-LMQtTqImI78RIN`
 
 ---
 
