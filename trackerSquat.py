@@ -10,16 +10,25 @@ from mediapipe.tasks.python import vision
 if platform.system() == "Windows":
     import winsound
 
-caminho_video = "agachsid.mp4"
 caminho_modelo = "pose_landmarker_lite.task"
+
+# --- MODO ARQUIVO MP4 (deixe ativo para vídeo e comente estas 3 linhas para usar webcam) ---
+usar_webcam = False
+caminho_video = os.path.join("videosTestes", "testeCerto1.mp4 ")
+cap = cv2.VideoCapture(caminho_video)
+
+# --- MODO WEBCAM (descomente estas 4 linhas para usar webcam) ---
+#usar_webcam = True
+#cap = cv2.VideoCapture(0)
+#cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+#cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
 
 if not os.path.exists(caminho_modelo):
     print(f"Erro: Modelo '{caminho_modelo}' não encontrado na pasta do projeto.")
     exit()
 
-cap = cv2.VideoCapture(caminho_video)
 if not cap.isOpened():
-    print(f"Erro: Não foi possível abrir o vídeo '{caminho_video}'.")
+    print("Erro: Não foi possível abrir o vídeo ou a webcam.")
     exit()
 
 fps = cap.get(cv2.CAP_PROP_FPS)
@@ -76,6 +85,7 @@ ultimo_som_rep = 0.0
 ultimo_som_erro = 0.0
 frame_idx = 0
 ultimo_timestamp_ms = -1
+tempo_inicio = time.time()
 
 
 def tocar_som_evento(tipo="rep"):
@@ -109,7 +119,10 @@ while True:
             print("Fim do vídeo.")
             break
         ultimo_frame = frame.copy()
-        timestamp_ms = int((frame_idx / fps) * 1000)
+        if usar_webcam:
+            timestamp_ms = int((time.time() - tempo_inicio) * 1000)
+        else:
+            timestamp_ms = int((frame_idx / fps) * 1000)
         if timestamp_ms <= ultimo_timestamp_ms:
             timestamp_ms = ultimo_timestamp_ms + 1
         ultimo_timestamp_ms = timestamp_ms
